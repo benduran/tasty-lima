@@ -1,3 +1,24 @@
+## 0.5.0 (2026-12-01)
+
+### ✨ Features ✨
+
+- feat: added platform-specific oneshot shutdown commands to work around limactl's mishandling of abort signals on windows (3731f67a24c929d956da6308956af9f39ab26187)
+
+
+
+### 📖 Docs 📖
+
+- docs: updated readme to place npm install section after the standalone binary section (701354002c2a63cf753f34231cf63a861e39ea63)
+- docs: updated readme (47664dc4ca38423a3e68568ddfae7bcb1bc3d039)
+
+
+
+### 🔀 Miscellaneous 🔀
+
+- chore: removed unused file (82d18f882c8617bd00fa85b1227be993939c5152)
+
+---
+
 ## 0.4.0 (2026-11-20)
 
 ### ✨ Features ✨
