@@ -27,7 +27,7 @@ import {
 } from '../../shared/util.ts';
 import { TASTY_LIMA_TEMP } from '../constants.ts';
 import { logger } from '../logger.ts';
-import { getLimaBinaryPath } from './ensureLimaCtl.ts';
+import { ensureLimaCtl, getLimaBinaryPath } from './ensureLimaCtl.ts';
 import { getQemuPathDirs } from './ensureQemuLinux.ts';
 import type { CopyConfigOnDisk } from './limaYaml.ts';
 import {
@@ -58,14 +58,8 @@ function limaChildEnv(): NodeJS.ProcessEnv {
   };
 }
 
-async function limaExec(args: string[], opts?: LimaExecOpts) {
-  const binPath = getLimaBinaryPath();
-  if (!binPath) {
-    throw new Error(
-      `unable execute limactl because no limactl bin path was configured. this is a bug 🐛`,
-    );
-  }
-  const child = execa(binPath, args, {
+async function exec(cmd: string, args: string[], opts?: LimaExecOpts) {
+  const child = execa(cmd, args, {
     all: true,
     env: limaChildEnv(),
     reject: false,
@@ -91,6 +85,16 @@ async function limaExec(args: string[], opts?: LimaExecOpts) {
     );
   }
   return result.stdout;
+}
+
+async function limaExec(args: string[], opts?: LimaExecOpts) {
+  const binPath = getLimaBinaryPath();
+  if (!binPath) {
+    throw new Error(
+      `unable execute limactl because no limactl bin path was configured. this is a bug 🐛`,
+    );
+  }
+  return await exec(binPath, args, opts);
 }
 
 export async function listInstances(): Promise<LimaInstance[]> {
@@ -395,11 +399,86 @@ export async function bootInstance(name: string, onLines?: OnLogLines) {
   return { degraded: false, name };
 }
 
+const ONESHOT_SHUTDOWN_CMDS: string[][] = [
+  ['sudo', 'shutdown', '-h', 'now'], // linux + macos
+  ['sudo', 'systemctl', 'poweroff'], // linux
+  ['shutdown', '/s', '/t', '0'], // windows
+];
+
+const SHUTDOWN_WAIT_TIMEOUT_MS = 60_000;
+const SHUTDOWN_METHOD_GRACE_MS = 10_000;
+const SHUTDOWN_POLL_INTERVAL_MS = 1000;
+
+async function waitForInstanceShutdown(
+  name: string,
+  timeoutMs: number,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  do {
+    if ((await getInstanceByName(name))?.status !== 'Running') return true;
+    await new Promise(resolve =>
+      setTimeout(resolve, SHUTDOWN_POLL_INTERVAL_MS),
+    );
+  } while (Date.now() < deadline);
+  return false;
+}
+
 export async function shutdownInstance(name: string, onLines?: OnLogLines) {
-  await limaExec(['--tty=false', '--log-format=json', 'stop', name], {
-    sink: createLogLineSink(onLines),
-  });
-  return name;
+  // we're going to try shutting down the instance in linux-friendly methods first,
+  // then macos then windows.
+  // we're not going to detect the vm type, that' convoluted. this is cheap
+  const connectCmd = await getInstanceConnectCommand(name);
+  const [cmd = '', ...args] = connectCmd
+    .split(/\s+/)
+    .filter(chunk => Boolean(chunk))
+    .map(chunk => chunk.replace(/^"(.*)"$/, '$1'));
+  if (!cmd) {
+    throw new Error(
+      `unable to shutdown "${name}" for an unknown reason...this is a bug 🐛`,
+    );
+  }
+
+  let lastError: unknown;
+  for (const guestCmd of ONESHOT_SHUTDOWN_CMDS) {
+    const sink = createLogLineSink(onLines);
+    sink.note(
+      'info',
+      `asking "${name}" to shut itself down via ${guestCmd.join(' ')}`,
+    );
+
+    let accepted = false;
+    try {
+      await exec(cmd, [...args, '--', ...guestCmd], { sink });
+      accepted = true;
+    } catch (error) {
+      // the guest powering off drops the connection, so limactl's exit code
+      // isn't the source of truth here — the instance's state (below) is
+      lastError = error;
+    }
+
+    const stopped = await waitForInstanceShutdown(
+      name,
+      accepted ? SHUTDOWN_WAIT_TIMEOUT_MS : SHUTDOWN_METHOD_GRACE_MS,
+    );
+    if (stopped) return name;
+  }
+
+  throw new Error(
+    `"${name}" did not shut down after trying every shutdown command`,
+    { cause: lastError },
+  );
+}
+
+export async function getInstanceConnectCommand(vmname: string) {
+  const instances = await listInstances();
+  const match = instances.find(inst => inst.name === vmname);
+  if (!match) {
+    throw new Error(
+      `unable to get instance connect command because vm "${vmname}" no longer exists`,
+    );
+  }
+
+  return `"${getLimaBinaryPath() || (await ensureLimaCtl())}" shell "${match.name}"`;
 }
 
 export async function readInstanceYaml(name: string) {

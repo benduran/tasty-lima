@@ -13,7 +13,6 @@ import {
 } from '../instance-operations.ts';
 import {
   createInstance,
-  ensureLimaCtl,
   getLimaBinaryPath,
   listInstances,
   listNetworks,
@@ -24,6 +23,7 @@ import {
   deleteInstance,
   editInstance,
   getInstanceByName,
+  getInstanceConnectCommand,
   readInstanceYaml,
   shutdownInstance,
 } from '../limactl/limaExec.ts';
@@ -151,8 +151,7 @@ export function enrichWebsocket(ws: WSContext<WebSocketLike>) {
         case 'request-instance-connect-command':
           return send({
             data: {
-              // ensureLimaCtl normally ran at startup; recover if it did not
-              command: `"${getLimaBinaryPath() || (await ensureLimaCtl())}" shell "${parsed.data.name}"`,
+              command: await getInstanceConnectCommand(parsed.data.name),
             },
             requestId,
             sender: 'server',
