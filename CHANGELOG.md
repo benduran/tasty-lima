@@ -1,3 +1,11 @@
+## 0.5.1 (2026-12-16)
+
+### 🔀 Miscellaneous 🔀
+
+- chore: bumped limactl version and some critical build-time deps (2c113b61ac75ec2f5bd0995c6cc80f5199fb4c08)
+
+---
+
 ## 0.5.0 (2026-12-01)
 
 ### ✨ Features ✨
